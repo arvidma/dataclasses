@@ -1634,6 +1634,8 @@ def _process_class(
                 overwrite_error="Consider using functools.total_ordering",
             )
 
+    _set_new_attribute(cls, "__replace__", _replace)
+
     if frozen:
         _frozen_set_del_attr(cls, field_list, func_builder)
 
@@ -2023,16 +2025,22 @@ def replace(obj: Any, **changes: Any) -> Any:
       assert c1.x == 3 and c1.y == 2
     """
 
+    if not _is_dataclass_instance(obj):
+        raise TypeError("replace() should be called on dataclass instances")
+    return _replace(obj, **changes)
+
+
+# Also added to dataclasses as __replace__(), for copy.replace() (CPython
+# 3.13).  The odd parameter name is there to not collide with field names;
+# positional-only parameters don't exist before Python 3.8.
+def _replace(__dataclass_self__: Any, **changes: Any) -> Any:
     # We're going to mutate 'changes', but that's okay because it's a
     # new dict, even if called with 'replace(obj, **my_changes)'.
 
-    if not _is_dataclass_instance(obj):
-        raise TypeError("replace() should be called on dataclass instances")
-
     # It's an error to have init=False fields in 'changes'.
-    # If a field is not in 'changes', read its value from the provided obj.
+    # If a field is not in 'changes', read its value from the provided object.
 
-    for f in getattr(obj, _FIELDS).values():
+    for f in getattr(__dataclass_self__, _FIELDS).values():
         # Only consider normal fields or InitVars.
         if f._field_type is _FIELD_CLASSVAR:
             continue
@@ -2040,7 +2048,7 @@ def replace(obj: Any, **changes: Any) -> Any:
         if not f.init:
             # Error if this field is specified in changes.
             if f.name in changes:
-                raise ValueError(
+                raise TypeError(
                     f"field {f.name} is declared with "
                     "init=False, it cannot be specified with "
                     "replace()"
@@ -2049,12 +2057,12 @@ def replace(obj: Any, **changes: Any) -> Any:
 
         if f.name not in changes:
             if f._field_type is _FIELD_INITVAR and f.default is MISSING:
-                raise ValueError(f"InitVar {f.name!r} must be specified with replace()")
-            changes[f.name] = getattr(obj, f.name)
+                raise TypeError(f"InitVar {f.name!r} must be specified with replace()")
+            changes[f.name] = getattr(__dataclass_self__, f.name)
 
     # Create the new object, which calls __init__() and
     # __post_init__() (if defined), using all of the init fields we've
     # added and/or left in 'changes'.  If there are values supplied in
     # changes that aren't fields, this will correctly raise a
     # TypeError.
-    return obj.__class__(**changes)
+    return __dataclass_self__.__class__(**changes)

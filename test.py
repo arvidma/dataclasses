@@ -463,7 +463,7 @@ class ReplNoInit:
 
 check_raises(
     "replace with init=False field raises",
-    ValueError,
+    TypeError,
     lambda: replace(ReplNoInit(1), y=5),
 )
 
@@ -1346,13 +1346,13 @@ check("replace init=False gets default", rif2.x == 5 and rif2.y == 10)
 
 check_raises(
     "replace init=False field raises",
-    ValueError,
+    TypeError,
     lambda: replace(rif, x=2, y=30),
 )
 
 check_raises(
     "replace only init=False field raises",
-    ValueError,
+    TypeError,
     lambda: replace(rif, y=30),
 )
 
@@ -1376,7 +1376,7 @@ check("frozen replace values", frif2.x == 3 and frif2.y == 2 and frif2.z == 10)
 
 check_raises(
     "frozen replace init=False raises",
-    ValueError,
+    TypeError,
     lambda: replace(frif, x=3, z=20, t=50),
 )
 
@@ -1746,7 +1746,7 @@ check("InitVar required original", ivreq.x == 10)
 
 check_raises(
     "replace without required InitVar raises",
-    ValueError,
+    TypeError,
     lambda: replace(ivreq, x=3),
 )
 
@@ -2532,6 +2532,45 @@ check(
     [c for c in object.__subclasses__() if c.__name__ == "SlotsCollected"]
     == [SlotsCollected],
 )
+
+
+# ============================================================
+section("__replace__()")
+# ============================================================
+
+
+@dataclass(frozen=True)
+class HasReplace:
+    self: int
+    changes: int = 0
+    no_init: int = field(default=0, init=False)
+
+
+has_replace = HasReplace(1, 2)
+check("__replace__", has_replace.__replace__(self=3) == HasReplace(3, 2))
+check("__replace__ without changes", has_replace.__replace__() == has_replace)
+check_raises(
+    "__replace__ init=False field",
+    TypeError,
+    lambda: has_replace.__replace__(no_init=1),
+)
+
+
+@dataclass
+class OwnReplace:
+    x: int
+
+    def __replace__(self, **changes):
+        return "own"
+
+
+check("own __replace__ kept", OwnReplace(1).__replace__() == "own")
+check("replace() ignores own __replace__", replace(OwnReplace(1), x=2).x == 2)
+
+if sys.version_info >= (3, 13):
+    from copy import replace as copy_replace
+
+    check("copy.replace()", copy_replace(has_replace, self=3) == HasReplace(3, 2))
 
 
 # ============================================================

@@ -6,7 +6,7 @@ abandoned backport by Eric V. Smith (https://github.com/ericvsmith/dataclasses/)
 For those of us still stuck writing Python for systems tied hard to the oldest LTS releases 
 of Ubuntu and RedHat.
 
-Matrix of backported and not-yet-backported features:
+Matrix of backported features:
 
 | Python version | Feature | Status |
 |---|---|---|
@@ -31,6 +31,8 @@ Matrix of backported and not-yet-backported features:
 | 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Backported |
 | 3.13 | Single-`exec` method generation (`_FuncBuilder`, gh-107550) | Backported |
 | 3.13 | Non-frozen subclass of frozen: mutable attr set/delete | Backported |
+| 3.13 | `__replace__()` method (`copy.replace()` support) | Backported |
+| 3.13 | `replace()` raises `TypeError` rather than `ValueError` for invalid fields | Backported |
 | 3.14 | `decorator` parameter for `make_dataclass()` | Backported |
 | 3.14 | `doc` parameter for `field()` | Backported |
 | 3.14 | Lazily evaluated annotations (PEP 649), when running on 3.14+ | Supported |
@@ -40,7 +42,6 @@ Matrix of backported and not-yet-backported features:
 | 3.15 | `MISSING`/`KW_ONLY` repr, and identity preserved by `copy` and `pickle` | Backported |
 | 3.15 | `frozendict` support in `asdict()`/`astuple()`, when running on 3.15+ | Backported |
 | 3.16 | `qualname` parameter for `make_dataclass()` | Backported |
-| 3.13 | `__replace__()` method (`copy.replace()` support) | Not backported |
 
 ## Usage
 
