@@ -1222,6 +1222,13 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
     if "__slots__" in cls.__dict__:
         raise TypeError(f"{cls.__name__} already specifies __slots__")
 
+    # gh-135228: On Python 3.14, the __dict__ and __weakref__ descriptors
+    # have to be removed from the original class for it to be garbage
+    # collected.  The function only exists in the versions that need it.
+    clear_type_descriptors = getattr(sys, "_clear_type_descriptors", None)
+    if clear_type_descriptors is not None:
+        clear_type_descriptors(cls)
+
     # Create a new dict for our new class.
     cls_dict = dict(cls.__dict__)
     field_names = tuple(f.name for f in fields(cls))

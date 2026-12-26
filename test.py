@@ -2,6 +2,7 @@
 
 import abc
 import functools
+import gc
 import io
 import os
 import pickle
@@ -2510,6 +2511,27 @@ check("empty metadata", len(empty_metadata_field.metadata) == 0)
 empty_metadata["a"] = 1
 check("metadata reflects later changes", empty_metadata_field.metadata == {"a": 1})
 check_raises("metadata must be a mapping", TypeError, lambda: field(metadata=0))
+
+
+# ============================================================
+section("Original class is garbage collected with slots=True")
+# ============================================================
+
+
+@dataclass(slots=True)
+class SlotsCollected:
+    x: int
+
+    def method(self) -> int:
+        return self.x
+
+
+gc.collect()
+check(
+    "only the slots class remains",
+    [c for c in object.__subclasses__() if c.__name__ == "SlotsCollected"]
+    == [SlotsCollected],
+)
 
 
 # ============================================================
