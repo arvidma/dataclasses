@@ -28,6 +28,8 @@ Matrix of backported and not-yet-backported features:
 | 3.13 | Single-`exec` method generation (`_FuncBuilder`, gh-107550) | Backported |
 | 3.13 | Non-frozen subclass of frozen: mutable attr set/delete | Backported |
 | 3.14 | `decorator` parameter for `make_dataclass()` | Backported |
+| 3.14 | Lazily evaluated annotations (PEP 649), when running on 3.14+ | Supported |
+| 3.15 | No internal type names in `__init__` annotations (gh-137530) | Backported |
 | 3.12 | `module` parameter for `make_dataclass()` | Not backported |
 | 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Not backported |
 | 3.13 | `__replace__()` method (`copy.replace()` support) | Not backported |
@@ -39,10 +41,11 @@ your Python path. It is a drop-in replacement for the standard library module an
 can transparently replace the stdlib if running on a Python version that doesn't
 support some feature you like.
 
-Supports Python 3.6 and later from a single codebase — the only
-version-sensitive code is the `ClassVar` detection, which adapts to the
-`typing` internals of the running interpreter. The test suite runs in CI on
-Python 3.6 through 3.13.
+Supports Python 3.6 and later from a single codebase. The main
+version-sensitive parts are the `ClassVar` detection, which adapts to the
+`typing` internals of the running interpreter, and the reading of annotations,
+which are evaluated lazily on Python 3.14+. The test suite runs in CI on
+Python 3.6 through 3.15.
 
 Note: don't mix this module with the stdlib `dataclasses` in the same class.
 `InitVar`, `Field`, `field()` and the `KW_ONLY` sentinel are compared by

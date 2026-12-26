@@ -18,6 +18,9 @@ import types
 from reprlib import recursive_repr
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+if sys.version_info >= (3, 14):
+    import annotationlib
+
 __all__ = [
     "dataclass",
     "field",
@@ -478,6 +481,7 @@ class _FuncBuilder:
         self.locals: Dict[str, Any] = {}
         self.overwrite_errors: Dict[str, Any] = {}
         self.unconditional_adds: Dict[str, bool] = {}
+        self.annotation_fields: Dict[str, List[Field]] = {}
 
     def add_fn(
         self,
@@ -490,6 +494,7 @@ class _FuncBuilder:
         overwrite_error: Any = False,
         unconditional_add: bool = False,
         decorator: Optional[str] = None,
+        annotation_fields: Optional[List[Field]] = None,
     ) -> None:
         if locals is not None:
             self.locals.update(locals)
@@ -511,6 +516,9 @@ class _FuncBuilder:
             self.unconditional_adds[name] = True
 
         self.names.append(name)
+
+        if annotation_fields is not None:
+            self.annotation_fields[name] = annotation_fields
 
         if return_type is not MISSING:
             self.locals[f"__dataclass_{name}_return_type__"] = return_type
@@ -562,6 +570,10 @@ class _FuncBuilder:
         # Now that we've generated the functions, assign them into cls.
         for name, fn in zip(self.names, fns):
             fn.__qualname__ = f"{cls.__qualname__}.{fn.__name__}"
+            if sys.version_info >= (3, 14) and name in self.annotation_fields:
+                fn.__annotate__ = _make_annotate_function(
+                    cls, name, self.annotation_fields[name]
+                )
             if self.unconditional_adds.get(name, False):
                 setattr(cls, name, fn)
             else:
@@ -580,6 +592,70 @@ class _FuncBuilder:
                             error_msg = f"{error_msg} {msg_extra}"
 
                         raise TypeError(error_msg)
+
+
+def _get_annotations(cls: type) -> Dict[str, Any]:
+    # Return the annotations defined in this class (not in base
+    # classes), without failing on names that can't be resolved yet.
+    if sys.version_info >= (3, 14):
+        # Annotations are evaluated lazily (PEP 649/749), so they're not
+        # in the class's __dict__.  Unresolvable names become
+        # annotationlib.ForwardRef objects.
+        return annotationlib.get_annotations(
+            cls, format=annotationlib.Format.FORWARDREF
+        )
+    annotations: Dict[str, Any] = cls.__dict__.get("__annotations__", {})
+    return annotations
+
+
+if sys.version_info >= (3, 14):
+
+    def _make_annotate_function(
+        __class__: type,
+        method_name: str,
+        annotation_fields: List[Field],
+    ) -> Callable[[Any], Dict[str, Any]]:
+        # Create an __annotate__ function (PEP 649) for a generated
+        # method that takes the given fields as parameters and returns
+        # None.  The annotations are looked up in the classes that
+        # define the fields, so that forward references are resolved
+        # when the annotations are requested, and so that the STRING
+        # format doesn't show our internal type names (gh-137530).
+        #
+        # The parameter is called __class__ so that _add_slots() can
+        # redirect the closure to the new class.
+
+        def __annotate__(format: Any) -> Dict[str, Any]:  # noqa: A002, N807
+            formats = annotationlib.Format
+            if format not in (formats.VALUE, formats.FORWARDREF, formats.STRING):
+                raise NotImplementedError(format)
+
+            cls_annotations: Dict[str, Any] = {}
+            for base in reversed(__class__.__mro__):
+                if _FIELDS in base.__dict__:
+                    cls_annotations.update(
+                        annotationlib.get_annotations(base, format=format)
+                    )
+
+            annotations: Dict[str, Any] = {}
+            for f in annotation_fields:
+                # gh-142214: the annotation may be missing in unusual
+                # dynamic cases.  If so, just skip it.
+                if f.name in cls_annotations:
+                    a_type = cls_annotations[f.name]
+                    # As for Field.type, show InitVar[T] as T.
+                    annotations[f.name] = (
+                        a_type.type if type(a_type) is InitVar else a_type
+                    )
+            annotations["return"] = "None" if format == formats.STRING else None
+            return annotations
+
+        # A flag for _add_slots(), which needs to update this function.
+        setattr(__annotate__, "__generated_by_dataclasses__", True)  # noqa: B010
+        __annotate__.__qualname__ = (
+            f"{__class__.__qualname__}.{method_name}.__annotate__"
+        )
+        return __annotate__
 
 
 def _field_assign(frozen: bool, name: str, value: str, self_name: str) -> str:
@@ -763,6 +839,7 @@ def _init_fn(
         body_lines,
         locals=locals,
         return_type=None,
+        annotation_fields=[f for f in fields if f.init],
     )
 
 
@@ -1190,6 +1267,20 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
             ):
                 break
 
+    if sys.version_info >= (3, 14):
+        # Get new annotations, to remove references to the original
+        # class from forward references.
+        newcls_annotations = _get_annotations(newcls)
+        for f in getattr(newcls, _FIELDS).values():
+            if f.name in newcls_annotations:
+                a_type = newcls_annotations[f.name]
+                f.type = a_type.type if type(a_type) is InitVar else a_type
+
+        # Fix the class reference in the generated __annotate__ function.
+        init_annotate = getattr(getattr(newcls, "__init__"), "__annotate__", None)  # noqa: B009
+        if getattr(init_annotate, "__generated_by_dataclasses__", False):
+            _update_func_cell_for__class__(init_annotate, cls, newcls)
+
     return newcls
 
 
@@ -1268,7 +1359,7 @@ def _process_class(
     # actual default value.  Pseudo-fields ClassVars and InitVars are
     # included, despite the fact that they're not real fields.  That's
     # dealt with later.
-    cls_annotations = cls.__dict__.get("__annotations__", {})
+    cls_annotations = _get_annotations(cls)
 
     # Now find fields in our class.  While doing so, validate some
     # things, and set the default values (as class attributes) where
@@ -1465,7 +1556,13 @@ def _process_class(
 
     if not cls.__doc__:
         # Create a class doc-string.
-        cls.__doc__ = cls.__name__ + str(inspect.signature(cls)).replace(" -> None", "")
+        if sys.version_info >= (3, 14):
+            signature = inspect.signature(
+                cls, annotation_format=annotationlib.Format.FORWARDREF
+            )
+        else:
+            signature = inspect.signature(cls)
+        cls.__doc__ = cls.__name__ + str(signature).replace(" -> None", "")
 
     if slots:
         cls = _add_slots(cls, frozen, weakref_slot)

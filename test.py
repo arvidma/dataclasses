@@ -2055,6 +2055,85 @@ check("_return_type field in init", ReturnTypeField(_return_type=7)._return_type
 
 
 # ============================================================
+section("Lazily evaluated annotations (PEP 649, Python 3.14+)")
+# ============================================================
+
+
+@dataclass
+class InitAnnotations:
+    x: int
+    iv: InitVar[str] = ""
+    y: str = "a"
+
+
+check(
+    "__init__ annotations",
+    InitAnnotations.__init__.__annotations__
+    == {"x": int, "iv": str, "y": str, "return": None},
+)
+
+
+@dataclass
+class InitAnnotationsSub(InitAnnotations):
+    x: float
+
+
+check(
+    "__init__ annotations with inherited and overridden fields",
+    InitAnnotationsSub.__init__.__annotations__
+    == {"x": float, "iv": str, "y": str, "return": None},
+)
+
+# Unquoted forward references are a NameError before Python 3.14.
+if sys.version_info >= (3, 14):
+    import annotationlib
+
+    @dataclass
+    class LazyNode:
+        value: int
+        next: LazyNode = None  # noqa: F821
+        later: LazyLater = None  # noqa: F821
+        cv: ClassVar[LazyLater] = None  # noqa: F821
+
+    @dataclass(slots=True)
+    class LazySlotsNode:
+        value: int
+        next: LazySlotsNode = None  # noqa: F821
+
+    check(
+        "forward reference fields",
+        [f.name for f in fields(LazyNode)] == ["value", "next", "later"],
+    )
+    check("forward reference init", LazyNode(1, LazyNode(2)).next.value == 2)
+    check("forward reference doc", LazyNode.__doc__.startswith("LazyNode(value: int"))
+    check(
+        "__init__ annotations as strings",
+        annotationlib.get_annotations(
+            LazyNode.__init__, format=annotationlib.Format.STRING
+        )
+        == {"value": "int", "next": "LazyNode", "later": "LazyLater", "return": "None"},
+    )
+    check_raises(
+        "undefined name in __init__ annotations",
+        NameError,
+        lambda: LazyNode.__init__.__annotations__,
+    )
+
+    class LazyLater:
+        pass
+
+    check(
+        "forward reference resolved once defined",
+        LazyNode.__init__.__annotations__["later"] is LazyLater,
+    )
+    check(
+        "slots forward reference resolves to the new class",
+        LazySlotsNode.__init__.__annotations__["next"] is LazySlotsNode
+        and fields(LazySlotsNode)[1].type.evaluate() is LazySlotsNode,
+    )
+
+
+# ============================================================
 # Summary
 # ============================================================
 
