@@ -1800,6 +1800,8 @@ def make_dataclass(
     kw_only: bool = False,
     slots: bool = False,
     weakref_slot: bool = False,
+    module: Optional[str] = None,
+    qualname: Optional[str] = None,
     decorator: Optional[Callable[..., Any]] = None,
 ) -> Any:
     """Return a new dynamically created dataclass.
@@ -1824,6 +1826,11 @@ def make_dataclass(
     The parameters init, repr, eq, order, unsafe_hash, frozen, match_args,
     kw_only, slots, and weakref_slot are passed to dataclass().  If decorator
     is given, it is used instead of the default dataclass() decorator.
+
+    If module is given, the '__module__' attribute of the dataclass is set to
+    that value; by default it is the module of the caller.  If qualname is
+    given, the '__qualname__' attribute is set to that value; by default it is
+    'cls_name'.
     """
 
     if namespace is None:
@@ -1867,6 +1874,21 @@ def make_dataclass(
     assert namespace is not None  # noqa: S101
     _ns = namespace
     cls = types.new_class(cls_name, bases, {}, lambda ns: ns.update(_ns))
+
+    # For pickling to work, the __module__ variable needs to be set to
+    # the module where the dataclass is created.
+    if module is None:
+        try:
+            module = sys._getframe(1).f_globals.get("__name__", "__main__")
+        except (AttributeError, ValueError):
+            # Not all implementations have sys._getframe().
+            module = None
+    if module is not None:
+        cls.__module__ = module
+
+    if qualname:
+        cls.__qualname__ = qualname
+
     if decorator is None:
         decorator = dataclass
     return decorator(

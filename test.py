@@ -1233,6 +1233,44 @@ check("make_dataclass default decorator", MdcDefaultDec(10).x == 10)
 
 
 # ============================================================
+section("make_dataclass with module and qualname parameters")
+# ============================================================
+
+MdcModule = make_dataclass("MdcModule", [("x", int)])
+check("make_dataclass default module is the caller's", MdcModule.__module__ == __name__)
+check("make_dataclass default qualname", MdcModule.__qualname__ == "MdcModule")
+check(
+    "make_dataclass result can be pickled",
+    pickle.loads(pickle.dumps(MdcModule(1))) == MdcModule(1),
+)
+check(
+    "make_dataclass explicit module",
+    make_dataclass("C", ["x"], module="some.module").__module__ == "some.module",
+)
+
+
+class MdcOuter:
+    Inner = make_dataclass("Inner", [("x", int)], qualname="MdcOuter.Inner")
+    Slots = make_dataclass(
+        "Slots", [("x", int)], qualname="MdcOuter.Slots", slots=True, frozen=True
+    )
+
+
+check("make_dataclass qualname", MdcOuter.Inner.__qualname__ == "MdcOuter.Inner")
+check(
+    "make_dataclass qualname in repr", repr(MdcOuter.Inner(1)) == "MdcOuter.Inner(x=1)"
+)
+check(
+    "make_dataclass nested result can be pickled",
+    pickle.loads(pickle.dumps(MdcOuter.Inner(1))) == MdcOuter.Inner(1),
+)
+check(
+    "make_dataclass nested slots result can be pickled",
+    pickle.loads(pickle.dumps(MdcOuter.Slots(1))) == MdcOuter.Slots(1),
+)
+
+
+# ============================================================
 section("make_dataclass invalid field specs")
 # ============================================================
 

@@ -25,12 +25,13 @@ Matrix of backported and not-yet-backported features:
 | 3.12 | Inherited `__dict__` slot handling | Backported |
 | 3.12–3.13 | Optimized `__eq__` and `__repr__` recursion guards | Backported |
 | 3.12 | `asdict()`/`astuple()` atomic-type fast paths (gh-91896) | Backported |
+| 3.12 | `module` parameter for `make_dataclass()`, defaulting to the caller's module | Backported |
 | 3.13 | Single-`exec` method generation (`_FuncBuilder`, gh-107550) | Backported |
 | 3.13 | Non-frozen subclass of frozen: mutable attr set/delete | Backported |
 | 3.14 | `decorator` parameter for `make_dataclass()` | Backported |
 | 3.14 | Lazily evaluated annotations (PEP 649), when running on 3.14+ | Supported |
 | 3.15 | No internal type names in `__init__` annotations (gh-137530) | Backported |
-| 3.12 | `module` parameter for `make_dataclass()` | Not backported |
+| 3.16 | `qualname` parameter for `make_dataclass()` | Backported |
 | 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Not backported |
 | 3.13 | `__replace__()` method (`copy.replace()` support) | Not backported |
 
