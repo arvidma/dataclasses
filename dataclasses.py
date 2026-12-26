@@ -1401,8 +1401,9 @@ def _process_class(
     # Find our base classes in reverse MRO order, and exclude
     # ourselves.  In reversed order so that more derived classes
     # override earlier field definitions in base classes.  As long as
-    # we're iterating over them, see if any are frozen.
+    # we're iterating over them, see if any or all are frozen.
     any_frozen_base = False
+    all_frozen_bases = True
     has_dataclass_bases = False
     for b in cls.__mro__[-1:0:-1]:
         # Only process classes that have been processed by our
@@ -1414,6 +1415,8 @@ def _process_class(
                 fields[f.name] = f
             if getattr(b, _PARAMS).frozen:
                 any_frozen_base = True
+            else:
+                all_frozen_bases = False
 
     # Annotations that are defined in this class (not in base
     # classes).  If __annotations__ isn't present, then this class
@@ -1481,8 +1484,8 @@ def _process_class(
         if any_frozen_base and not frozen:
             raise TypeError("cannot inherit non-frozen dataclass from a frozen one")
 
-        # Raise an exception if we're frozen, but none of our bases are.
-        if not any_frozen_base and frozen:
+        # Raise an exception if we're frozen, but any of our bases aren't.
+        if frozen and not all_frozen_bases:
             raise TypeError("cannot inherit frozen dataclass from a non-frozen one")
 
     # Remember all of the fields on our class (including bases).  This

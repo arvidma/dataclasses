@@ -2361,6 +2361,45 @@ if sys.version_info >= (3, 14):
 
 
 # ============================================================
+section("Frozen and non-frozen bases combined")
+# ============================================================
+
+
+@dataclass
+class MixNotFrozen:
+    x: int
+
+
+@dataclass(frozen=True)
+class MixFrozen:
+    y: int
+
+
+@dataclass(frozen=True)
+class MixFrozen2:
+    z: int
+
+
+for mix_bases in ((MixNotFrozen, MixFrozen), (MixFrozen, MixNotFrozen)):
+    for mix_frozen in (True, False):
+        check_raises(
+            f"mixed bases, frozen={mix_frozen}",
+            TypeError,
+            lambda bases=mix_bases, frozen=mix_frozen: dataclass(frozen=frozen)(
+                type("Bad", bases, {})
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class MixAllFrozen(MixFrozen, MixFrozen2):
+    pass
+
+
+check("all bases frozen", MixAllFrozen(1, 2).y == 2)
+
+
+# ============================================================
 # Summary
 # ============================================================
 
