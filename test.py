@@ -2400,6 +2400,33 @@ check("all bases frozen", MixAllFrozen(1, 2).y == 2)
 
 
 # ============================================================
+section("Inheritance from a dataclass without fields")
+# ============================================================
+
+
+@dataclass(frozen=True)
+class EmptyFrozen:
+    pass
+
+
+@dataclass
+class EmptyNotFrozen:
+    pass
+
+
+check_raises(
+    "non-frozen from empty frozen",
+    TypeError,
+    lambda: dataclass(type("Bad", (EmptyFrozen,), {})),
+)
+check_raises(
+    "frozen from empty non-frozen",
+    TypeError,
+    lambda: dataclass(frozen=True)(type("Bad", (EmptyNotFrozen,), {})),
+)
+
+
+# ============================================================
 # Summary
 # ============================================================
 
