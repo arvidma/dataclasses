@@ -1628,6 +1628,56 @@ class HasDocstring:
 check("existing docstring preserved", HasDocstring.__doc__ == "My custom docstring.")
 
 
+@dataclass
+class LazyDoc:
+    a: int
+    b: str = "x"
+
+
+@dataclass
+class LazyDocSub(LazyDoc):
+    c: int = 0
+
+
+@dataclass(slots=True)
+class LazyDocSlots:
+    a: int
+
+
+check(
+    "docstring not generated until needed",
+    not isinstance(LazyDoc.__dict__["__doc__"], str),
+)
+# Python 3.6 formats signatures without spaces around ":" and "=".
+check(
+    "docstring from subclass",
+    LazyDocSub.__doc__.replace(" ", "") == "LazyDocSub(a:int,b:str='x',c:int=0)",
+)
+check(
+    "docstring from instance",
+    LazyDoc(1).__doc__.replace(" ", "") == "LazyDoc(a:int,b:str='x')",
+)
+check("docstring cached", isinstance(LazyDoc.__dict__["__doc__"], str))
+check(
+    "docstring with slots",
+    LazyDocSlots.__doc__.replace(" ", "") == "LazyDocSlots(a:int)",
+)
+
+
+class NoSignatureMeta(type):
+    @property
+    def __signature__(cls):
+        raise ValueError("no signature")
+
+
+@dataclass
+class NoSignature(metaclass=NoSignatureMeta):
+    a: int
+
+
+check("docstring without signature", NoSignature.__doc__ == "NoSignature")
+
+
 # ============================================================
 section("Overwritten __eq__ is kept")
 # ============================================================

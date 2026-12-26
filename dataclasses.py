@@ -9,7 +9,6 @@
 # https://github.com/arvidma/dataclasses
 
 import copy
-import inspect
 import itertools
 import keyword
 import re
@@ -1284,6 +1283,37 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
     return newcls
 
 
+class _AutoDocstring:
+    # A non-data descriptor that generates the class docstring from the
+    # signature of its __init__ method on demand (CPython 3.15).  Few
+    # programs read these docstrings, and computing the signature is a
+    # large part of the cost of creating a dataclass.  It also lets us
+    # avoid importing inspect up front.
+
+    def __get__(self, _obj: Any, cls: Any) -> str:
+        import inspect  # noqa: PLC0415
+
+        try:
+            # In some cases fetching a signature is not possible.
+            # But, we surely should not fail in this case.
+            if sys.version_info >= (3, 14):
+                signature = inspect.signature(
+                    cls, annotation_format=annotationlib.Format.FORWARDREF
+                )
+            else:
+                signature = inspect.signature(cls)
+            text_sig = str(signature).replace(" -> None", "")
+        except (TypeError, ValueError):
+            text_sig = ""
+
+        doc: str = cls.__name__ + text_sig
+        cls.__doc__ = doc
+        return doc
+
+
+_auto_docstring: Any = _AutoDocstring()
+
+
 def _process_class(
     cls: type,
     init: bool,
@@ -1549,20 +1579,12 @@ def _process_class(
     if hash_action:
         cls.__hash__ = hash_action(cls, field_list, func_builder)  # type: ignore[assignment]
 
-    # Generate the methods and add them to the class.  This needs to
-    # be done before the __doc__ logic below, since inspect will look
-    # at the __init__ signature.
+    # Generate the methods and add them to the class.
     func_builder.add_fns_to_class(cls)
 
     if not cls.__doc__:
-        # Create a class doc-string.
-        if sys.version_info >= (3, 14):
-            signature = inspect.signature(
-                cls, annotation_format=annotationlib.Format.FORWARDREF
-            )
-        else:
-            signature = inspect.signature(cls)
-        cls.__doc__ = cls.__name__ + str(signature).replace(" -> None", "")
+        # Create the class doc-string lazily, via the descriptor protocol.
+        cls.__doc__ = _auto_docstring
 
     if slots:
         cls = _add_slots(cls, frozen, weakref_slot)
