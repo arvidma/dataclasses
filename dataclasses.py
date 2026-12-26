@@ -8,6 +8,7 @@
 # file in the source repository:
 # https://github.com/arvidma/dataclasses
 
+import builtins
 import copy
 import itertools
 import keyword
@@ -179,10 +180,25 @@ class _HAS_DEFAULT_FACTORY_CLASS:  # noqa: N801
 _HAS_DEFAULT_FACTORY = _HAS_DEFAULT_FACTORY_CLASS()
 
 
-# A sentinel object to detect if a parameter is supplied or not.  Use
-# a class to give it a better repr.
-class _MISSING_TYPE:  # noqa: N801
-    pass
+# The base class of our public sentinels.  In CPython 3.15 these are
+# instances of the new builtin type sentinel; this provides the same
+# repr, and the same preserved identity when copied or pickled.
+class _Sentinel:
+    __slots__ = ()
+    _name = ""
+
+    def __repr__(self) -> str:
+        return self._name
+
+    def __reduce__(self) -> str:
+        # Returning a string means "the global variable with this name".
+        return self._name
+
+
+# A sentinel object to detect if a parameter is supplied or not.
+class _MISSING_TYPE(_Sentinel):  # noqa: N801
+    __slots__ = ()
+    _name = "MISSING"
 
 
 MISSING = _MISSING_TYPE()
@@ -218,6 +234,12 @@ _ATOMIC_TYPES = frozenset(
     }
 )
 
+# The mapping types that asdict()/astuple() recurse into.  frozendict is
+# a builtin since Python 3.15, and is not a subclass of dict.
+_DICT_TYPES: Tuple[Any, ...] = (dict,)
+if hasattr(builtins, "frozendict"):
+    _DICT_TYPES += (builtins.frozendict,)
+
 
 # Markers for the various kinds of fields and pseudo-fields.
 class _FIELD_BASE:  # noqa: N801
@@ -251,8 +273,11 @@ _POST_INIT_NAME = "__post_init__"
 _MODULE_IDENTIFIER_RE = re.compile(r"^\s*(\w+(?:\s*\.\s*\w+)*)")
 
 
-class _KW_ONLY_TYPE:  # noqa: N801
-    pass
+# A sentinel object to indicate that following fields are keyword-only
+# by default.
+class _KW_ONLY_TYPE(_Sentinel):  # noqa: N801
+    __slots__ = ()
+    _name = "KW_ONLY"
 
 
 KW_ONLY = _KW_ONLY_TYPE()
@@ -299,6 +324,7 @@ class Field:
         "compare",
         "metadata",
         "kw_only",
+        "doc",
         "_field_type",  # Private: not to be used by user code.
     )
 
@@ -312,6 +338,7 @@ class Field:
         compare: bool,
         metadata: Optional[Mapping[str, Any]],
         kw_only: Any,
+        doc: Optional[str],
     ) -> None:
         self.name: Any = None
         self.type: Any = None
@@ -327,6 +354,7 @@ class Field:
             else types.MappingProxyType(metadata)
         )
         self.kw_only = kw_only
+        self.doc = doc
         self._field_type: Optional[_FIELD_BASE] = None
 
     @recursive_repr()
@@ -343,6 +371,7 @@ class Field:
             f"compare={self.compare!r},"
             f"metadata={self.metadata!r},"
             f"kw_only={self.kw_only!r},"
+            f"doc={self.doc!r},"
             f"_field_type={self._field_type}"
             ")"
         )
@@ -431,6 +460,7 @@ def field(
     compare: bool = True,
     metadata: Optional[Mapping[str, Any]] = None,
     kw_only: Any = MISSING,
+    doc: Optional[str] = None,
 ) -> Field:
     """Return an object to identify dataclass fields.
 
@@ -443,14 +473,17 @@ def field(
     in comparison functions.  metadata, if specified, must be a
     mapping which is stored but not otherwise examined by dataclass.
     If kw_only is true, the field will become a keyword-only parameter
-    to __init__().
+    to __init__().  doc is an optional docstring for this field, which
+    is also used for the slot if the class is created with slots=True.
 
     It is an error to specify both default and default_factory.
     """
 
     if default is not MISSING and default_factory is not MISSING:
         raise ValueError("cannot specify both default and default_factory")
-    return Field(default, default_factory, init, repr, hash, compare, metadata, kw_only)
+    return Field(
+        default, default_factory, init, repr, hash, compare, metadata, kw_only, doc
+    )
 
 
 def _tuple_str(obj_name: str, fields: Sequence[Field]) -> str:
@@ -1162,7 +1195,12 @@ def _update_func_cell_for__class__(f: Any, oldcls: type, newcls: type) -> bool:
     # Fix the cell to point to the new class, if it's already pointing
     # at the old class.
     closure = f.__closure__[idx]
-    if closure.cell_contents is oldcls:
+    try:
+        contents = closure.cell_contents
+    except ValueError:
+        # Cell is empty.
+        return False
+    if contents is oldcls:
         try:
             closure.cell_contents = newcls
         except AttributeError:
@@ -1194,7 +1232,7 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
     )
     # The slots for our class.  Remove slots from our base classes.  Add
     # '__weakref__' if weakref_slot was given, unless it is already present.
-    cls_dict["__slots__"] = tuple(
+    slots = tuple(
         itertools.filterfalse(
             inherited_slots.__contains__,
             itertools.chain(
@@ -1205,6 +1243,14 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
             ),
         ),
     )
+    # If any of the fields has a docstring, __slots__ is a dict that maps
+    # names to docstrings, which is where inspect.getdoc() looks.
+    defined_fields = getattr(cls, _FIELDS)
+    slot_docs = {slot: getattr(defined_fields.get(slot), "doc", None) for slot in slots}
+    if any(doc is not None for doc in slot_docs.values()):
+        cls_dict["__slots__"] = slot_docs
+    else:
+        cls_dict["__slots__"] = slots
 
     for field_name in field_names:
         # Remove our attributes, if present. They'll still be
@@ -1240,8 +1286,12 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
     # make an update, since all closures for a class will share a
     # given cell.  (gh-90562)
     for member in newcls.__dict__.values():
-        # If this is a wrapped function, unwrap it.
-        member = getattr(member, "__wrapped__", member)  # noqa: PLW2901
+        # If this is a wrapped function, unwrap it, however many times
+        # it has been wrapped.
+        if not isinstance(member, type) and hasattr(member, "__wrapped__"):
+            import inspect  # noqa: PLC0415
+
+            member = inspect.unwrap(member)  # noqa: PLW2901
 
         if isinstance(member, types.FunctionType):
             if _update_func_cell_for__class__(member, cls, newcls):
@@ -1684,7 +1734,7 @@ def asdict(obj: Any, *, dict_factory: Callable[..., Any] = dict) -> Any:
     If given, 'dict_factory' will be used instead of built-in dict.
     The function applies recursively to field values that are
     dataclass instances. This will also look into built-in containers:
-    tuples, lists, and dicts.
+    tuples, lists, dicts, and frozendicts.
     """
     if not _is_dataclass_instance(obj):
         raise TypeError("asdict() should be called on dataclass instances")
@@ -1729,7 +1779,7 @@ def _asdict_inner(obj: Any, dict_factory: Callable[..., Any]) -> Any:
             return obj_type(*[_asdict_inner(v, dict_factory) for v in obj])
         else:
             return obj_type(_asdict_inner(v, dict_factory) for v in obj)
-    elif issubclass(obj_type, dict):
+    elif issubclass(obj_type, _DICT_TYPES):
         # Note: unlike CPython 3.12+, defaultdict is not special-cased
         # here (see the feature matrix in the readme).
         return obj_type(
@@ -1760,7 +1810,7 @@ def astuple(obj: Any, *, tuple_factory: Callable[..., Any] = tuple) -> Any:
     If given, 'tuple_factory' will be used instead of built-in tuple.
     The function applies recursively to field values that are
     dataclass instances. This will also look into built-in containers:
-    tuples, lists, and dicts.
+    tuples, lists, dicts, and frozendicts.
     """
 
     if not _is_dataclass_instance(obj):
@@ -1782,7 +1832,7 @@ def _astuple_inner(obj: Any, tuple_factory: Callable[..., Any]) -> Any:
         return type(obj)(*[_astuple_inner(v, tuple_factory) for v in obj])
     elif isinstance(obj, (list, tuple)):
         return type(obj)(_astuple_inner(v, tuple_factory) for v in obj)
-    elif isinstance(obj, dict):
+    elif isinstance(obj, _DICT_TYPES):
         return type(obj)(
             (_astuple_inner(k, tuple_factory), _astuple_inner(v, tuple_factory))
             for k, v in obj.items()

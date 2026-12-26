@@ -29,10 +29,13 @@ Matrix of backported and not-yet-backported features:
 | 3.13 | Single-`exec` method generation (`_FuncBuilder`, gh-107550) | Backported |
 | 3.13 | Non-frozen subclass of frozen: mutable attr set/delete | Backported |
 | 3.14 | `decorator` parameter for `make_dataclass()` | Backported |
+| 3.14 | `doc` parameter for `field()` | Backported |
 | 3.14 | Lazily evaluated annotations (PEP 649), when running on 3.14+ | Supported |
 | 3.15 | No internal type names in `__init__` annotations (gh-137530) | Backported |
 | 3.15 | `ClassVar`/`InitVar`/`KW_ONLY` found in string annotations via any dotted name or alias | Backported |
 | 3.15 | Class docstrings generated on demand | Backported |
+| 3.15 | `MISSING`/`KW_ONLY` repr, and identity preserved by `copy` and `pickle` | Backported |
+| 3.15 | `frozendict` support in `asdict()`/`astuple()`, when running on 3.15+ | Backported |
 | 3.16 | `qualname` parameter for `make_dataclass()` | Backported |
 | 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Not backported |
 | 3.13 | `__replace__()` method (`copy.replace()` support) | Not backported |

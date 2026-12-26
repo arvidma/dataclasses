@@ -1,5 +1,6 @@
 """Tests for dataclasses.py — pure Python, no test framework."""
 
+import functools
 import io
 import os
 import pickle
@@ -703,6 +704,14 @@ section("MISSING sentinel")
 
 check("MISSING is singleton", MISSING is MISSING)
 check("MISSING type", type(MISSING).__name__ == "_MISSING_TYPE")
+check("sentinel reprs", repr((MISSING, KW_ONLY)) == "(MISSING, KW_ONLY)")
+for sentinel in (MISSING, KW_ONLY):
+    check(f"{sentinel} deepcopy", deepcopy(sentinel) is sentinel)
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        check(
+            f"{sentinel} pickle protocol {protocol}",
+            pickle.loads(pickle.dumps(sentinel, protocol)) is sentinel,
+        )
 
 
 # ============================================================
@@ -2192,6 +2201,84 @@ check(
         )
     ),
 )
+
+
+# ============================================================
+section("field(doc=...)")
+# ============================================================
+
+
+@dataclass
+class FieldDoc:
+    x: int = field(default=0, doc="The x.")
+    y: int = 0
+
+
+check("field doc", [f.doc for f in fields(FieldDoc)] == ["The x.", None])
+check("field doc in repr", "doc='The x.'" in repr(fields(FieldDoc)[0]))
+
+
+@dataclass(slots=True, weakref_slot=True)
+class FieldDocSlots(FieldDoc):
+    z: int = field(default=0, doc="The z.")
+
+
+@dataclass(slots=True)
+class FieldDocSlotsSub(FieldDocSlots):
+    w: int = 0
+
+
+check(
+    "slots with docs",
+    FieldDocSlots.__slots__ == {"x": "The x.", "y": None, "z": "The z."},
+)
+check("slots without docs stay a tuple", FieldDocSlotsSub.__slots__ == ("w",))
+check("slots with docs usable", FieldDocSlotsSub(1, 2, 3, 4).z == 3)
+
+
+# ============================================================
+section("slots=True with __class__ in wrapped methods")
+# ============================================================
+
+
+def passthrough(fn):
+    @functools.wraps(fn)
+    def wrapper(*args):
+        return fn(*args)
+
+    return wrapper
+
+
+@dataclass(slots=True)
+class WrappedTwice:
+    x: int = 0
+
+    @passthrough
+    @passthrough
+    def uses_class(self):
+        return __class__
+
+
+check("__class__ in doubly wrapped method", WrappedTwice().uses_class() is WrappedTwice)
+
+
+# ============================================================
+section("frozendict in asdict()/astuple() (Python 3.15+)")
+# ============================================================
+
+if sys.version_info >= (3, 15):
+
+    @dataclass
+    class HoldsFrozenDict:
+        d: object
+
+    frozen_dict = frozendict(a=Point(1, 2))  # noqa: F821
+    as_dict = asdict(HoldsFrozenDict(frozen_dict))
+    check("asdict frozendict", as_dict == {"d": {"a": {"x": 1, "y": 2}}})
+    check("asdict frozendict type", type(as_dict["d"]) is type(frozen_dict))
+    as_tuple = astuple(HoldsFrozenDict(frozen_dict))
+    check("astuple frozendict", as_tuple == ({"a": (1, 2)},))
+    check("astuple frozendict type", type(as_tuple[0]) is type(frozen_dict))
 
 
 # ============================================================
