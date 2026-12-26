@@ -244,10 +244,11 @@ _PARAMS = "__dataclass_params__"
 # __init__.
 _POST_INIT_NAME = "__post_init__"
 
-# String regex that string annotations for ClassVar or InitVar must match.
-# Allows "identifier.identifier[" or "identifier[".
-# https://bugs.python.org/issue33453 for details.
-_MODULE_IDENTIFIER_RE = re.compile(r"^(?:\s*(\w+)\s*\.)?\s*(\w+)")
+# String regex that string annotations for ClassVar, InitVar or KW_ONLY
+# must match.  Allows a dotted name of any length, optionally followed
+# by "[" and anything else.
+# https://github.com/python/cpython/issues/77634 for details.
+_MODULE_IDENTIFIER_RE = re.compile(r"^\s*(\w+(?:\s*\.\s*\w+)*)")
 
 
 class _KW_ONLY_TYPE:  # noqa: N801
@@ -898,28 +899,19 @@ def _is_initvar(a_type: Any, dataclasses: Any) -> bool:
     return a_type is dataclasses.InitVar or type(a_type) is dataclasses.InitVar
 
 
-def _is_type(
-    annotation: str,
-    cls: type,
-    a_module: Any,
-    a_type: Any,
-    is_type_predicate: Callable[..., bool],
-) -> bool:
-    # Given a type annotation string, does it refer to a_type in
-    # a_module?  For example, when checking that annotation denotes a
-    # ClassVar, then a_module is typing, and a_type is
-    # typing.ClassVar.
+def _get_type_from_annotation(annotation: Any, cls: type) -> Any:
+    # If annotation is a string, loosely parse it and return the object
+    # that it refers to, ignoring any subscript, or None if there's no
+    # such object.  Anything but a string is returned as is.
 
-    # It's possible to look up a_module given a_type, but it involves
-    # looking in sys.modules (again!), and seems like a waste since
-    # the caller already knows a_module.
+    # We can't perform a full type hint evaluation at the point where
+    # @dataclass was invoked because the class's module is not fully
+    # initialized yet.  So we resort to parsing the string annotation
+    # using a regexp, and extracting the type before the first square
+    # bracket (CPython 3.15).
 
-    # - annotation is a string type annotation
+    # - annotation is a type annotation
     # - cls is the class that this annotation was found in
-    # - a_module is the module we want to match
-    # - a_type is the type in that module we want to match
-    # - is_type_predicate is a function called with (obj, a_module)
-    #   that determines if obj is of the desired type.
 
     # Since this test does not do a local namespace lookup (and
     # instead only a module (global) lookup), there are some things it
@@ -937,7 +929,7 @@ def _is_type(
     #     CV = ClassVar
     #     cv1: CV
 
-    # In C1, the code in this function (_is_type) will look up "CV" in
+    # In C1, the code in this function (_get_type_from_annotation) will look up "CV" in
     # the module and not find it, so it will not consider cv1 as a
     # ClassVar.  This is a fairly obscure corner case, and the best
     # way to fix it would be to eval() the string "CV" with the
@@ -945,22 +937,24 @@ def _is_type(
     # a eval() penalty for every single field of every dataclass
     # that's defined.  It was judged not worth it.
 
+    if not isinstance(annotation, str):
+        return annotation
+
     match = _MODULE_IDENTIFIER_RE.match(annotation)
-    if match:
-        ns: Optional[Dict[str, Any]] = None
-        module_name = match.group(1)
-        if not module_name:
-            # No module name, assume the class's module did
-            # "from dataclasses import InitVar".
-            ns = sys.modules.get(cls.__module__).__dict__
-        else:
-            # Look up module_name in the class's module.
-            module = sys.modules.get(cls.__module__)
-            if module and module.__dict__.get(module_name) is a_module:
-                ns = sys.modules.get(a_type.__module__).__dict__
-        if ns and is_type_predicate(ns.get(match.group(2)), a_module):
-            return True
-    return False
+    if not match:
+        return None
+
+    obj: Any = sys.modules.get(cls.__module__)
+    for name in match.group(1).split("."):
+        try:
+            obj = getattr(obj, name.strip(), None)
+        except Exception:  # noqa: BLE001
+            # A module's __getattr__() can do anything.  Ignore names
+            # that cannot be resolved.
+            return None
+        if obj is None:
+            return None
+    return obj
 
 
 def _get_field(cls: type, a_name: str, a_type: Any, default_kw_only: bool) -> Field:
@@ -999,18 +993,15 @@ def _get_field(cls: type, a_name: str, a_type: Any, default_kw_only: bool) -> Fi
     # is actually of the correct type.
 
     # For the complete discussion, see https://bugs.python.org/issue33453
+    resolved_type = _get_type_from_annotation(a_type, cls)
 
     # If typing has not been imported, then it's impossible for any
     # annotation to be a ClassVar.  So, only look for ClassVar if
     # typing has been imported by any module (not necessarily cls's
     # module).
     typing = sys.modules.get("typing")
-    if typing:
-        if _is_classvar(a_type, typing) or (
-            isinstance(f.type, str)
-            and _is_type(f.type, cls, typing, typing.ClassVar, _is_classvar)
-        ):
-            f._field_type = _FIELD_CLASSVAR
+    if typing and _is_classvar(resolved_type, typing):
+        f._field_type = _FIELD_CLASSVAR
 
     # If the type is InitVar, or if it's a matching string annotation,
     # then it's an InitVar.
@@ -1018,10 +1009,7 @@ def _get_field(cls: type, a_name: str, a_type: Any, default_kw_only: bool) -> Fi
         # The module we're checking against is the module we're
         # currently in (dataclasses.py).
         dataclasses = sys.modules[__name__]
-        if _is_initvar(a_type, dataclasses) or (
-            isinstance(f.type, str)
-            and _is_type(f.type, cls, dataclasses, dataclasses.InitVar, _is_initvar)
-        ):
+        if _is_initvar(resolved_type, dataclasses):
             f._field_type = _FIELD_INITVAR
             # If the type is InitVar[T], extract the inner type so that
             # f.type is T rather than InitVar[T].  This matches CPython
@@ -1400,10 +1388,7 @@ def _process_class(
     dataclasses = sys.modules[__name__]
     for name, type in cls_annotations.items():  # noqa: A001
         # See if this is a marker to change the value of kw_only.
-        if _is_kw_only(type, dataclasses) or (
-            isinstance(type, str)
-            and _is_type(type, cls, dataclasses, dataclasses.KW_ONLY, _is_kw_only)
-        ):
+        if _is_kw_only(_get_type_from_annotation(type, cls), dataclasses):
             # Switch the default to kw_only=True, and ignore this
             # annotation: it's not a real field.
             if KW_ONLY_seen:

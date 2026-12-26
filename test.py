@@ -2048,7 +2048,7 @@ check("super() with frozen+slots", SuperGreetFrozen(1).greet() == "frozen:base")
 section("String annotations for ClassVar/InitVar/KW_ONLY")
 # ============================================================
 
-# The _is_type() regex machinery resolves pseudo-field markers given
+# The _get_type_from_annotation() regex machinery resolves pseudo-field markers given
 # as string annotations, both bare and module-qualified.
 
 
@@ -2140,6 +2140,58 @@ class ReturnTypeField:
 
 check("_return_type field default", ReturnTypeField()._return_type == 5)
 check("_return_type field in init", ReturnTypeField(_return_type=7)._return_type == 7)
+
+
+class StrNamespace:
+    """Stands in for a package or a module that re-exports names."""
+
+    typing = typing
+    dataclasses = dataclasses
+    CV = ClassVar
+    CVInt = ClassVar[int]
+    IV = InitVar
+    KW = KW_ONLY
+    ClassVar = int
+
+
+@dataclass
+class StrDotted:
+    cv_nested: "StrNamespace.typing.ClassVar[int]" = 1
+    cv_alias: "StrNamespace.CV[int]" = 2
+    cv_spaces: "StrNamespace . CVInt" = 3
+    iv_nested: "StrNamespace.dataclasses.InitVar[int]" = 4
+    iv_alias: "StrNamespace.IV[int]" = 5
+    not_cv: "StrNamespace.ClassVar" = 6
+    undefined: "StrNamespace.missing.ClassVar[int]" = 7
+    no_name: "[int]" = 8
+    _: "StrNamespace.KW"
+    kw: "StrNamespace.typing.List[int]" = 9
+
+    def __post_init__(self, iv_nested, iv_alias):
+        self.init_vars = (iv_nested, iv_alias)
+
+
+check(
+    "dotted string annotations resolved",
+    [f.name for f in fields(StrDotted)] == ["not_cv", "undefined", "no_name", "kw"],
+)
+check("dotted string InitVars", StrDotted(40, 50).init_vars == (40, 50))
+check(
+    "dotted string KW_ONLY",
+    [f.kw_only for f in fields(StrDotted)][-2:] == [False, True],
+)
+check(
+    "string annotation in unknown module",
+    is_dataclass(
+        dataclass(
+            type(
+                "UnknownModule",
+                (),
+                {"__annotations__": {"x": "ClassVar"}, "__module__": "no.such.module"},
+            )
+        )
+    ),
+)
 
 
 # ============================================================

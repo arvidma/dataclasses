@@ -31,6 +31,7 @@ Matrix of backported and not-yet-backported features:
 | 3.14 | `decorator` parameter for `make_dataclass()` | Backported |
 | 3.14 | Lazily evaluated annotations (PEP 649), when running on 3.14+ | Supported |
 | 3.15 | No internal type names in `__init__` annotations (gh-137530) | Backported |
+| 3.15 | `ClassVar`/`InitVar`/`KW_ONLY` found in string annotations via any dotted name or alias | Backported |
 | 3.15 | Class docstrings generated on demand | Backported |
 | 3.16 | `qualname` parameter for `make_dataclass()` | Backported |
 | 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Not backported |
