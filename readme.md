@@ -28,6 +28,7 @@ Matrix of backported and not-yet-backported features:
 | 3.12 | `asdict()`/`astuple()` atomic-type fast paths (gh-91896) | Backported |
 | 3.12 | `module` parameter for `make_dataclass()`, defaulting to the caller's module | Backported |
 | 3.12 | Frozen and non-frozen bases can't be combined | Backported |
+| 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Backported |
 | 3.13 | Single-`exec` method generation (`_FuncBuilder`, gh-107550) | Backported |
 | 3.13 | Non-frozen subclass of frozen: mutable attr set/delete | Backported |
 | 3.14 | `decorator` parameter for `make_dataclass()` | Backported |
@@ -39,7 +40,6 @@ Matrix of backported and not-yet-backported features:
 | 3.15 | `MISSING`/`KW_ONLY` repr, and identity preserved by `copy` and `pickle` | Backported |
 | 3.15 | `frozendict` support in `asdict()`/`astuple()`, when running on 3.15+ | Backported |
 | 3.16 | `qualname` parameter for `make_dataclass()` | Backported |
-| 3.12 | `defaultdict` support in `asdict()`/`astuple()` | Not backported |
 | 3.13 | `__replace__()` method (`copy.replace()` support) | Not backported |
 
 ## Usage

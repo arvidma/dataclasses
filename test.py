@@ -9,7 +9,7 @@ import sys
 import traceback
 import typing
 import weakref
-from collections import OrderedDict, namedtuple
+from collections import OrderedDict, defaultdict, namedtuple
 from copy import deepcopy
 from typing import ClassVar
 
@@ -2472,6 +2472,32 @@ check(
     StillAbstract.__abstractmethods__ == {"__lt__", "prop"},
 )
 check_raises("still abstract", TypeError, lambda: StillAbstract(1))
+
+
+# ============================================================
+section("defaultdict in asdict()/astuple()")
+# ============================================================
+
+
+@dataclass
+class HoldsDefaultDict:
+    d: dict
+
+
+hdd = HoldsDefaultDict(defaultdict(list, {"a": [Point(1, 2)]}))
+hdd_dict = asdict(hdd)["d"]
+check("asdict defaultdict", hdd_dict == {"a": [{"x": 1, "y": 2}]})
+check(
+    "asdict defaultdict type",
+    type(hdd_dict) is defaultdict and hdd_dict.default_factory is list,
+)
+hdd_tuple = astuple(hdd)[0]
+check("astuple defaultdict", hdd_tuple == {"a": [(1, 2)]})
+check(
+    "astuple defaultdict type",
+    type(hdd_tuple) is defaultdict and hdd_tuple.default_factory is list,
+)
+check("asdict defaultdict is a copy", hdd_dict["b"] == [] and "b" not in hdd.d)
 
 
 # ============================================================

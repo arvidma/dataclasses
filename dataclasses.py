@@ -1807,8 +1807,13 @@ def _asdict_inner(obj: Any, dict_factory: Callable[..., Any]) -> Any:
         else:
             return obj_type(_asdict_inner(v, dict_factory) for v in obj)
     elif issubclass(obj_type, _DICT_TYPES):
-        # Note: unlike CPython 3.12+, defaultdict is not special-cased
-        # here (see the feature matrix in the readme).
+        if hasattr(obj_type, "default_factory"):
+            # obj is a defaultdict, which has a different constructor from
+            # dict as it requires the default_factory as its first arg.
+            result = obj_type(obj.default_factory)
+            for k, v in obj.items():
+                result[_asdict_inner(k, dict_factory)] = _asdict_inner(v, dict_factory)
+            return result
         return obj_type(
             (_asdict_inner(k, dict_factory), _asdict_inner(v, dict_factory))
             for k, v in obj.items()
@@ -1860,6 +1865,14 @@ def _astuple_inner(obj: Any, tuple_factory: Callable[..., Any]) -> Any:
     elif isinstance(obj, (list, tuple)):
         return type(obj)(_astuple_inner(v, tuple_factory) for v in obj)
     elif isinstance(obj, _DICT_TYPES):
+        if hasattr(type(obj), "default_factory"):
+            # obj is a defaultdict, see _asdict_inner above.
+            result = type(obj)(obj.default_factory)
+            for k, v in obj.items():
+                result[_astuple_inner(k, tuple_factory)] = _astuple_inner(
+                    v, tuple_factory
+                )
+            return result
         return type(obj)(
             (_astuple_inner(k, tuple_factory), _astuple_inner(v, tuple_factory))
             for k, v in obj.items()
