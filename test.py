@@ -2501,6 +2501,18 @@ check("asdict defaultdict is a copy", hdd_dict["b"] == [] and "b" not in hdd.d)
 
 
 # ============================================================
+section("field(metadata=...) with an empty mapping")
+# ============================================================
+
+empty_metadata = {}
+empty_metadata_field = field(metadata=empty_metadata)
+check("empty metadata", len(empty_metadata_field.metadata) == 0)
+empty_metadata["a"] = 1
+check("metadata reflects later changes", empty_metadata_field.metadata == {"a": 1})
+check_raises("metadata must be a mapping", TypeError, lambda: field(metadata=0))
+
+
+# ============================================================
 # Summary
 # ============================================================
 

@@ -350,9 +350,7 @@ class Field:
         self.hash = hash
         self.compare = compare
         self.metadata: Any = (
-            _EMPTY_METADATA
-            if metadata is None or len(metadata) == 0
-            else types.MappingProxyType(metadata)
+            _EMPTY_METADATA if metadata is None else types.MappingProxyType(metadata)
         )
         self.kw_only = kw_only
         self.doc = doc
