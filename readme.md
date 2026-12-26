@@ -15,6 +15,7 @@ Matrix of backported and not-yet-backported features:
 | 3.10 | `kw_only` parameter and `KW_ONLY` sentinel | Backported |
 | 3.10 | `match_args` parameter (`__match_args__` generation) | Backported |
 | 3.10 | `slots` parameter (`__slots__` generation) | Backported |
+| 3.10 | Generated methods implement abstract methods | Backported |
 | 3.11 | `weakref_slot` parameter | Backported |
 | 3.11 | Frozen+slots pickling (`__getstate__`/`__setstate__`) | Backported |
 | 3.11 | Slots with `init=False` default fields (bpo-44649) | Backported |

@@ -1,5 +1,6 @@
 """Tests for dataclasses.py — pure Python, no test framework."""
 
+import abc
 import functools
 import io
 import os
@@ -2424,6 +2425,53 @@ check_raises(
     TypeError,
     lambda: dataclass(frozen=True)(type("Bad", (EmptyNotFrozen,), {})),
 )
+
+
+# ============================================================
+section("Generated methods implement abstract methods")
+# ============================================================
+
+
+class AbstractOrdered(abc.ABC):
+    @abc.abstractmethod
+    def __lt__(self, other):
+        pass
+
+    @abc.abstractmethod
+    def __repr__(self):
+        pass
+
+
+@dataclass(order=True)
+class ConcreteOrdered(AbstractOrdered):
+    x: int
+
+
+@dataclass(order=True, slots=True)
+class ConcreteOrderedSlots(AbstractOrdered):
+    x: int
+
+
+@dataclass
+class StillAbstract(AbstractOrdered):
+    x: int
+
+    @property
+    @abc.abstractmethod
+    def prop(self):
+        pass
+
+
+check("abstract methods implemented", ConcreteOrdered(1) < ConcreteOrdered(2))
+check(
+    "abstract methods implemented with slots",
+    ConcreteOrderedSlots(1) < ConcreteOrderedSlots(2),
+)
+check(
+    "other abstract methods kept",
+    StillAbstract.__abstractmethods__ == {"__lt__", "prop"},
+)
+check_raises("still abstract", TypeError, lambda: StillAbstract(1))
 
 
 # ============================================================

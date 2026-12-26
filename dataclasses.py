@@ -8,6 +8,7 @@
 # file in the source repository:
 # https://github.com/arvidma/dataclasses
 
+import abc
 import builtins
 import copy
 import itertools
@@ -1321,6 +1322,27 @@ def _add_slots(cls: type, is_frozen: bool, weakref_slot: bool) -> type:
     return newcls
 
 
+def _update_abstractmethods(cls: Any) -> None:
+    # Recalculate the set of abstract methods of cls, since we may have
+    # implemented some of them after the class was created.
+    if sys.version_info >= (3, 10):
+        abc.update_abstractmethods(cls)
+        return
+
+    # The equivalent for older versions.
+    if not hasattr(cls, "__abstractmethods__"):
+        # Not an abstract base class.
+        return
+    names = set(cls.__dict__)
+    for base in cls.__bases__:
+        names.update(getattr(base, "__abstractmethods__", ()))
+    cls.__abstractmethods__ = frozenset(
+        name
+        for name in names
+        if getattr(getattr(cls, name, None), "__isabstractmethod__", False)
+    )
+
+
 class _AutoDocstring:
     # A non-data descriptor that generates the class docstring from the
     # signature of its __init__ method on demand (CPython 3.15).  Few
@@ -1628,6 +1650,8 @@ def _process_class(
         cls = _add_slots(cls, frozen, weakref_slot)
     elif weakref_slot:
         raise TypeError("weakref_slot requires slots=True")
+
+    _update_abstractmethods(cls)
 
     return cls
 
