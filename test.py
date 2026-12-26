@@ -1,5 +1,8 @@
 """Tests for dataclasses.py — pure Python, no test framework."""
 
+import abc
+import functools
+import gc
 import io
 import os
 import pickle
@@ -7,7 +10,7 @@ import sys
 import traceback
 import typing
 import weakref
-from collections import OrderedDict, namedtuple
+from collections import OrderedDict, defaultdict, namedtuple
 from copy import deepcopy
 from typing import ClassVar
 
@@ -460,7 +463,7 @@ class ReplNoInit:
 
 check_raises(
     "replace with init=False field raises",
-    ValueError,
+    TypeError,
     lambda: replace(ReplNoInit(1), y=5),
 )
 
@@ -703,6 +706,14 @@ section("MISSING sentinel")
 
 check("MISSING is singleton", MISSING is MISSING)
 check("MISSING type", type(MISSING).__name__ == "_MISSING_TYPE")
+check("sentinel reprs", repr((MISSING, KW_ONLY)) == "(MISSING, KW_ONLY)")
+for sentinel in (MISSING, KW_ONLY):
+    check(f"{sentinel} deepcopy", deepcopy(sentinel) is sentinel)
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        check(
+            f"{sentinel} pickle protocol {protocol}",
+            pickle.loads(pickle.dumps(sentinel, protocol)) is sentinel,
+        )
 
 
 # ============================================================
@@ -1233,6 +1244,44 @@ check("make_dataclass default decorator", MdcDefaultDec(10).x == 10)
 
 
 # ============================================================
+section("make_dataclass with module and qualname parameters")
+# ============================================================
+
+MdcModule = make_dataclass("MdcModule", [("x", int)])
+check("make_dataclass default module is the caller's", MdcModule.__module__ == __name__)
+check("make_dataclass default qualname", MdcModule.__qualname__ == "MdcModule")
+check(
+    "make_dataclass result can be pickled",
+    pickle.loads(pickle.dumps(MdcModule(1))) == MdcModule(1),
+)
+check(
+    "make_dataclass explicit module",
+    make_dataclass("C", ["x"], module="some.module").__module__ == "some.module",
+)
+
+
+class MdcOuter:
+    Inner = make_dataclass("Inner", [("x", int)], qualname="MdcOuter.Inner")
+    Slots = make_dataclass(
+        "Slots", [("x", int)], qualname="MdcOuter.Slots", slots=True, frozen=True
+    )
+
+
+check("make_dataclass qualname", MdcOuter.Inner.__qualname__ == "MdcOuter.Inner")
+check(
+    "make_dataclass qualname in repr", repr(MdcOuter.Inner(1)) == "MdcOuter.Inner(x=1)"
+)
+check(
+    "make_dataclass nested result can be pickled",
+    pickle.loads(pickle.dumps(MdcOuter.Inner(1))) == MdcOuter.Inner(1),
+)
+check(
+    "make_dataclass nested slots result can be pickled",
+    pickle.loads(pickle.dumps(MdcOuter.Slots(1))) == MdcOuter.Slots(1),
+)
+
+
+# ============================================================
 section("make_dataclass invalid field specs")
 # ============================================================
 
@@ -1297,13 +1346,13 @@ check("replace init=False gets default", rif2.x == 5 and rif2.y == 10)
 
 check_raises(
     "replace init=False field raises",
-    ValueError,
+    TypeError,
     lambda: replace(rif, x=2, y=30),
 )
 
 check_raises(
     "replace only init=False field raises",
-    ValueError,
+    TypeError,
     lambda: replace(rif, y=30),
 )
 
@@ -1327,7 +1376,7 @@ check("frozen replace values", frif2.x == 3 and frif2.y == 2 and frif2.z == 10)
 
 check_raises(
     "frozen replace init=False raises",
-    ValueError,
+    TypeError,
     lambda: replace(frif, x=3, z=20, t=50),
 )
 
@@ -1590,6 +1639,56 @@ class HasDocstring:
 check("existing docstring preserved", HasDocstring.__doc__ == "My custom docstring.")
 
 
+@dataclass
+class LazyDoc:
+    a: int
+    b: str = "x"
+
+
+@dataclass
+class LazyDocSub(LazyDoc):
+    c: int = 0
+
+
+@dataclass(slots=True)
+class LazyDocSlots:
+    a: int
+
+
+check(
+    "docstring not generated until needed",
+    not isinstance(LazyDoc.__dict__["__doc__"], str),
+)
+# Python 3.6 formats signatures without spaces around ":" and "=".
+check(
+    "docstring from subclass",
+    LazyDocSub.__doc__.replace(" ", "") == "LazyDocSub(a:int,b:str='x',c:int=0)",
+)
+check(
+    "docstring from instance",
+    LazyDoc(1).__doc__.replace(" ", "") == "LazyDoc(a:int,b:str='x')",
+)
+check("docstring cached", isinstance(LazyDoc.__dict__["__doc__"], str))
+check(
+    "docstring with slots",
+    LazyDocSlots.__doc__.replace(" ", "") == "LazyDocSlots(a:int)",
+)
+
+
+class NoSignatureMeta(type):
+    @property
+    def __signature__(cls):
+        raise ValueError("no signature")
+
+
+@dataclass
+class NoSignature(metaclass=NoSignatureMeta):
+    a: int
+
+
+check("docstring without signature", NoSignature.__doc__ == "NoSignature")
+
+
 # ============================================================
 section("Overwritten __eq__ is kept")
 # ============================================================
@@ -1647,7 +1746,7 @@ check("InitVar required original", ivreq.x == 10)
 
 check_raises(
     "replace without required InitVar raises",
-    ValueError,
+    TypeError,
     lambda: replace(ivreq, x=3),
 )
 
@@ -1960,7 +2059,7 @@ check("super() with frozen+slots", SuperGreetFrozen(1).greet() == "frozen:base")
 section("String annotations for ClassVar/InitVar/KW_ONLY")
 # ============================================================
 
-# The _is_type() regex machinery resolves pseudo-field markers given
+# The _get_type_from_annotation() regex machinery resolves pseudo-field markers given
 # as string annotations, both bare and module-qualified.
 
 
@@ -2052,6 +2151,426 @@ class ReturnTypeField:
 
 check("_return_type field default", ReturnTypeField()._return_type == 5)
 check("_return_type field in init", ReturnTypeField(_return_type=7)._return_type == 7)
+
+
+class StrNamespace:
+    """Stands in for a package or a module that re-exports names."""
+
+    typing = typing
+    dataclasses = dataclasses
+    CV = ClassVar
+    CVInt = ClassVar[int]
+    IV = InitVar
+    KW = KW_ONLY
+    ClassVar = int
+
+
+@dataclass
+class StrDotted:
+    cv_nested: "StrNamespace.typing.ClassVar[int]" = 1
+    cv_alias: "StrNamespace.CV[int]" = 2
+    cv_spaces: "StrNamespace . CVInt" = 3
+    iv_nested: "StrNamespace.dataclasses.InitVar[int]" = 4
+    iv_alias: "StrNamespace.IV[int]" = 5
+    not_cv: "StrNamespace.ClassVar" = 6
+    undefined: "StrNamespace.missing.ClassVar[int]" = 7
+    no_name: "[int]" = 8
+    _: "StrNamespace.KW"
+    kw: "StrNamespace.typing.List[int]" = 9
+
+    def __post_init__(self, iv_nested, iv_alias):
+        self.init_vars = (iv_nested, iv_alias)
+
+
+check(
+    "dotted string annotations resolved",
+    [f.name for f in fields(StrDotted)] == ["not_cv", "undefined", "no_name", "kw"],
+)
+check("dotted string InitVars", StrDotted(40, 50).init_vars == (40, 50))
+check(
+    "dotted string KW_ONLY",
+    [f.kw_only for f in fields(StrDotted)][-2:] == [False, True],
+)
+check(
+    "string annotation in unknown module",
+    is_dataclass(
+        dataclass(
+            type(
+                "UnknownModule",
+                (),
+                {"__annotations__": {"x": "ClassVar"}, "__module__": "no.such.module"},
+            )
+        )
+    ),
+)
+
+
+# ============================================================
+section("field(doc=...)")
+# ============================================================
+
+
+@dataclass
+class FieldDoc:
+    x: int = field(default=0, doc="The x.")
+    y: int = 0
+
+
+check("field doc", [f.doc for f in fields(FieldDoc)] == ["The x.", None])
+check("field doc in repr", "doc='The x.'" in repr(fields(FieldDoc)[0]))
+
+
+@dataclass(slots=True, weakref_slot=True)
+class FieldDocSlots(FieldDoc):
+    z: int = field(default=0, doc="The z.")
+
+
+@dataclass(slots=True)
+class FieldDocSlotsSub(FieldDocSlots):
+    w: int = 0
+
+
+check(
+    "slots with docs",
+    FieldDocSlots.__slots__ == {"x": "The x.", "y": None, "z": "The z."},
+)
+check("slots without docs stay a tuple", FieldDocSlotsSub.__slots__ == ("w",))
+check("slots with docs usable", FieldDocSlotsSub(1, 2, 3, 4).z == 3)
+
+
+# ============================================================
+section("slots=True with __class__ in wrapped methods")
+# ============================================================
+
+
+def passthrough(fn):
+    @functools.wraps(fn)
+    def wrapper(*args):
+        return fn(*args)
+
+    return wrapper
+
+
+@dataclass(slots=True)
+class WrappedTwice:
+    x: int = 0
+
+    @passthrough
+    @passthrough
+    def uses_class(self):
+        return __class__
+
+
+check("__class__ in doubly wrapped method", WrappedTwice().uses_class() is WrappedTwice)
+
+
+# ============================================================
+section("frozendict in asdict()/astuple() (Python 3.15+)")
+# ============================================================
+
+if sys.version_info >= (3, 15):
+
+    @dataclass
+    class HoldsFrozenDict:
+        d: object
+
+    frozen_dict = frozendict(a=Point(1, 2))  # noqa: F821
+    as_dict = asdict(HoldsFrozenDict(frozen_dict))
+    check("asdict frozendict", as_dict == {"d": {"a": {"x": 1, "y": 2}}})
+    check("asdict frozendict type", type(as_dict["d"]) is type(frozen_dict))
+    as_tuple = astuple(HoldsFrozenDict(frozen_dict))
+    check("astuple frozendict", as_tuple == ({"a": (1, 2)},))
+    check("astuple frozendict type", type(as_tuple[0]) is type(frozen_dict))
+
+
+# ============================================================
+section("Lazily evaluated annotations (PEP 649, Python 3.14+)")
+# ============================================================
+
+
+@dataclass
+class InitAnnotations:
+    x: int
+    iv: InitVar[str] = ""
+    y: str = "a"
+
+
+check(
+    "__init__ annotations",
+    InitAnnotations.__init__.__annotations__
+    == {"x": int, "iv": str, "y": str, "return": None},
+)
+
+
+@dataclass
+class InitAnnotationsSub(InitAnnotations):
+    x: float
+
+
+check(
+    "__init__ annotations with inherited and overridden fields",
+    InitAnnotationsSub.__init__.__annotations__
+    == {"x": float, "iv": str, "y": str, "return": None},
+)
+
+# Unquoted forward references are a NameError before Python 3.14.
+if sys.version_info >= (3, 14):
+    import annotationlib
+
+    @dataclass
+    class LazyNode:
+        value: int
+        next: LazyNode = None  # noqa: F821
+        later: LazyLater = None  # noqa: F821
+        cv: ClassVar[LazyLater] = None  # noqa: F821
+
+    @dataclass(slots=True)
+    class LazySlotsNode:
+        value: int
+        next: LazySlotsNode = None  # noqa: F821
+
+    check(
+        "forward reference fields",
+        [f.name for f in fields(LazyNode)] == ["value", "next", "later"],
+    )
+    check("forward reference init", LazyNode(1, LazyNode(2)).next.value == 2)
+    check("forward reference doc", LazyNode.__doc__.startswith("LazyNode(value: int"))
+    check(
+        "__init__ annotations as strings",
+        annotationlib.get_annotations(
+            LazyNode.__init__, format=annotationlib.Format.STRING
+        )
+        == {"value": "int", "next": "LazyNode", "later": "LazyLater", "return": "None"},
+    )
+    check_raises(
+        "undefined name in __init__ annotations",
+        NameError,
+        lambda: LazyNode.__init__.__annotations__,
+    )
+
+    class LazyLater:
+        pass
+
+    check(
+        "forward reference resolved once defined",
+        LazyNode.__init__.__annotations__["later"] is LazyLater,
+    )
+    check(
+        "slots forward reference resolves to the new class",
+        LazySlotsNode.__init__.__annotations__["next"] is LazySlotsNode
+        and fields(LazySlotsNode)[1].type.evaluate() is LazySlotsNode,
+    )
+
+
+# ============================================================
+section("Frozen and non-frozen bases combined")
+# ============================================================
+
+
+@dataclass
+class MixNotFrozen:
+    x: int
+
+
+@dataclass(frozen=True)
+class MixFrozen:
+    y: int
+
+
+@dataclass(frozen=True)
+class MixFrozen2:
+    z: int
+
+
+for mix_bases in ((MixNotFrozen, MixFrozen), (MixFrozen, MixNotFrozen)):
+    for mix_frozen in (True, False):
+        check_raises(
+            f"mixed bases, frozen={mix_frozen}",
+            TypeError,
+            lambda bases=mix_bases, frozen=mix_frozen: dataclass(frozen=frozen)(
+                type("Bad", bases, {})
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class MixAllFrozen(MixFrozen, MixFrozen2):
+    pass
+
+
+check("all bases frozen", MixAllFrozen(1, 2).y == 2)
+
+
+# ============================================================
+section("Inheritance from a dataclass without fields")
+# ============================================================
+
+
+@dataclass(frozen=True)
+class EmptyFrozen:
+    pass
+
+
+@dataclass
+class EmptyNotFrozen:
+    pass
+
+
+check_raises(
+    "non-frozen from empty frozen",
+    TypeError,
+    lambda: dataclass(type("Bad", (EmptyFrozen,), {})),
+)
+check_raises(
+    "frozen from empty non-frozen",
+    TypeError,
+    lambda: dataclass(frozen=True)(type("Bad", (EmptyNotFrozen,), {})),
+)
+
+
+# ============================================================
+section("Generated methods implement abstract methods")
+# ============================================================
+
+
+class AbstractOrdered(abc.ABC):
+    @abc.abstractmethod
+    def __lt__(self, other):
+        pass
+
+    @abc.abstractmethod
+    def __repr__(self):
+        pass
+
+
+@dataclass(order=True)
+class ConcreteOrdered(AbstractOrdered):
+    x: int
+
+
+@dataclass(order=True, slots=True)
+class ConcreteOrderedSlots(AbstractOrdered):
+    x: int
+
+
+@dataclass
+class StillAbstract(AbstractOrdered):
+    x: int
+
+    @property
+    @abc.abstractmethod
+    def prop(self):
+        pass
+
+
+check("abstract methods implemented", ConcreteOrdered(1) < ConcreteOrdered(2))
+check(
+    "abstract methods implemented with slots",
+    ConcreteOrderedSlots(1) < ConcreteOrderedSlots(2),
+)
+check(
+    "other abstract methods kept",
+    StillAbstract.__abstractmethods__ == {"__lt__", "prop"},
+)
+check_raises("still abstract", TypeError, lambda: StillAbstract(1))
+
+
+# ============================================================
+section("defaultdict in asdict()/astuple()")
+# ============================================================
+
+
+@dataclass
+class HoldsDefaultDict:
+    d: dict
+
+
+hdd = HoldsDefaultDict(defaultdict(list, {"a": [Point(1, 2)]}))
+hdd_dict = asdict(hdd)["d"]
+check("asdict defaultdict", hdd_dict == {"a": [{"x": 1, "y": 2}]})
+check(
+    "asdict defaultdict type",
+    type(hdd_dict) is defaultdict and hdd_dict.default_factory is list,
+)
+hdd_tuple = astuple(hdd)[0]
+check("astuple defaultdict", hdd_tuple == {"a": [(1, 2)]})
+check(
+    "astuple defaultdict type",
+    type(hdd_tuple) is defaultdict and hdd_tuple.default_factory is list,
+)
+check("asdict defaultdict is a copy", hdd_dict["b"] == [] and "b" not in hdd.d)
+
+
+# ============================================================
+section("field(metadata=...) with an empty mapping")
+# ============================================================
+
+empty_metadata = {}
+empty_metadata_field = field(metadata=empty_metadata)
+check("empty metadata", len(empty_metadata_field.metadata) == 0)
+empty_metadata["a"] = 1
+check("metadata reflects later changes", empty_metadata_field.metadata == {"a": 1})
+check_raises("metadata must be a mapping", TypeError, lambda: field(metadata=0))
+
+
+# ============================================================
+section("Original class is garbage collected with slots=True")
+# ============================================================
+
+
+@dataclass(slots=True)
+class SlotsCollected:
+    x: int
+
+    def method(self) -> int:
+        return self.x
+
+
+gc.collect()
+check(
+    "only the slots class remains",
+    [c for c in object.__subclasses__() if c.__name__ == "SlotsCollected"]
+    == [SlotsCollected],
+)
+
+
+# ============================================================
+section("__replace__()")
+# ============================================================
+
+
+@dataclass(frozen=True)
+class HasReplace:
+    self: int
+    changes: int = 0
+    no_init: int = field(default=0, init=False)
+
+
+has_replace = HasReplace(1, 2)
+check("__replace__", has_replace.__replace__(self=3) == HasReplace(3, 2))
+check("__replace__ without changes", has_replace.__replace__() == has_replace)
+check_raises(
+    "__replace__ init=False field",
+    TypeError,
+    lambda: has_replace.__replace__(no_init=1),
+)
+
+
+@dataclass
+class OwnReplace:
+    x: int
+
+    def __replace__(self, **changes):
+        return "own"
+
+
+check("own __replace__ kept", OwnReplace(1).__replace__() == "own")
+check("replace() ignores own __replace__", replace(OwnReplace(1), x=2).x == 2)
+
+if sys.version_info >= (3, 13):
+    from copy import replace as copy_replace
+
+    check("copy.replace()", copy_replace(has_replace, self=3) == HasReplace(3, 2))
 
 
 # ============================================================
