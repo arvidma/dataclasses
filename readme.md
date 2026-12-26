@@ -6,6 +6,9 @@ abandoned backport by Eric V. Smith (https://github.com/ericvsmith/dataclasses/)
 For those of us still stuck writing Python for systems tied hard to the oldest LTS releases 
 of Ubuntu and RedHat.
 
+See [CHANGELOG.md](CHANGELOG.md) for the changes in each release, including what
+to look out for when upgrading.
+
 Matrix of backported features:
 
 | Python version | Feature | Status |
@@ -89,5 +92,46 @@ class Point:
     kw_only=False,       # 3.10
     slots=False,         # 3.10
     weakref_slot=False,  # 3.11
+)
+```
+
+## Full `field()` signature
+
+```python
+field(
+    default=MISSING,          # 3.7
+    default_factory=MISSING,  # 3.7
+    init=True,                # 3.7
+    repr=True,                # 3.7
+    hash=None,                # 3.7
+    compare=True,             # 3.7
+    metadata=None,            # 3.7
+    kw_only=MISSING,          # 3.10
+    doc=None,                 # 3.14
+)
+```
+
+## Full `make_dataclass()` signature
+
+```python
+make_dataclass(
+    cls_name,
+    fields,
+    *,
+    bases=(),            # 3.7
+    namespace=None,      # 3.7
+    init=True,           # 3.7
+    repr=True,           # 3.7
+    eq=True,             # 3.7
+    order=False,         # 3.7
+    unsafe_hash=False,   # 3.7
+    frozen=False,        # 3.7
+    match_args=True,     # 3.10
+    kw_only=False,       # 3.10
+    slots=False,         # 3.10
+    weakref_slot=False,  # 3.11
+    module=None,         # 3.12
+    decorator=None,      # 3.14, None means dataclass
+    qualname=None,       # 3.16
 )
 ```
